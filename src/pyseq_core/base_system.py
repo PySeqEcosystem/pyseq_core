@@ -896,15 +896,32 @@ class BaseSequencer(BaseSystem):
         pump_command: Union[PumpCommand, None] = None,
         **kwargs,
     ):
-        """Pump volume in uL from/to specified port at flow rate in ul/min on specified flow cell."""
+        """Pump volume in uL from/to specified port at flow rate in ul/min on specified flow cell.
+
+        On each flow cell, a setting is the given argument (or the value set in
+        `pump_command`), then the setting of the reagent stored on that flow cell,
+        then the default. Without `reagent` the valve port is kept and the reagent
+        is unknown, so the default is used unless the setting is given.
+        """
         fc_ = self._get_systems_list(flowcells)
+        if pump_command is None:
+            Command, given = PumpCommand, kwargs
+        else:
+            Command = type(pump_command)
+            given = pump_command.model_dump(exclude_unset=True)
 
         task_ids = []
         for fc in fc_:
-            if pump_command is None:
-                kwargs.update({"flowcell": fc.position})
-                pump_command = PumpCommand(**kwargs)
-            pump_kwargs = pump_command.model_dump()
+            key = given.get("reagent")
+            if isinstance(key, int):
+                key = self._reagents_manager.get_reagent_key(fc.position, key)
+            own = {
+                k: v
+                for k, v in fc.reagents.get(key, {}).items()
+                if k not in ("name", "port")
+            }
+            command = Command(**(own | given | {"flowcell": fc.position}))
+            pump_kwargs = command.model_dump()
             del pump_kwargs["flowcell"]
             task_ids.append(fc.pump(**pump_kwargs))
         return task_ids

@@ -2,7 +2,7 @@ from __future__ import annotations
 from typing import Union, Dict, TYPE_CHECKING
 from attrs import define, field
 from warnings import warn
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, model_validator
 from pyseq_core.utils import HW_CONFIG
 from pyseq_core.base_protocol import (
     ConfigModelFactory,
@@ -21,6 +21,7 @@ LOGGER = logging.getLogger("PySeq")
 
 
 class BaseReagent(BaseModel):
+    model_config = ConfigDict(coerce_numbers_to_str=True)
     flowcell: Union[str, int]
     name: str
     port: int

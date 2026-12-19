@@ -26,13 +26,15 @@ LOGGER = logging.getLogger("PySeq")
 
 # Use resource file from a different "pyseq" package
 def get_sequencer_package(caller_frame: List[inspect.FrameInfo]) -> Optional[str]:
-    """Get the name of the sequencer specific pyseq package being used.
+    """Get the name of the sequencer specific package being used.
+
+    Looks for `pyseq*` or `supernova6000` in the paths of the calling files.
 
     Returns:
         Name of the sequencer specific pyseq package, None if not found.
     """
 
-    pattern = re.compile(r"(pyseq[\w|-|_]+)", re.IGNORECASE)
+    pattern = re.compile(r"(pyseq[\w|-|_]+|supernova6000)", re.IGNORECASE)
     for frame in caller_frame:
         match = re.findall(pattern, frame.filename)
         if match:
@@ -43,7 +45,7 @@ def get_sequencer_package(caller_frame: List[inspect.FrameInfo]) -> Optional[str
                         resources.files(package)
                         return package
                     except ModuleNotFoundError:
-                        # pyseq is in filepath, ignore
+                        # name is in filepath but is not a package, ignore
                         pass
     return None
 
@@ -84,6 +86,15 @@ def deep_merge(src_dict: dict, dst_dict: dict) -> dict:
     return dst_dict
 
 
+def get_config_dir(package: str) -> Path:
+    """Get the local config directory of a sequencer package.
+
+    `pyseq*` packages share `~/.config/pyseq`, others use `~/.config/<package>`.
+    """
+    name = "pyseq" if package.startswith("pyseq") else package
+    return Path.home() / ".config" / name
+
+
 RESOURCE_PACKAGE = get_sequencer_package(inspect.stack())
 if RESOURCE_PACKAGE is None:
     # Fallback to pyseq_core resources in remote tests
@@ -92,7 +103,8 @@ RESOURCE_PATH = resources.files(RESOURCE_PACKAGE)
 
 _PYTEST = os.environ.get("PYTEST_VERSION") is not None
 
-MACHINE_SETTINGS_PATH = Path.home() / ".config/pyseq/machine_settings.yaml"
+CONFIG_DIR = get_config_dir(RESOURCE_PACKAGE)
+MACHINE_SETTINGS_PATH = CONFIG_DIR / "machine_settings.yaml"
 MACHINE_SETTINGS_RESOURCE = RESOURCE_PATH.joinpath("resources/machine_settings.yaml")
 """Path to the machine-specific hardware configuration YAML file.
 
@@ -101,19 +113,19 @@ instrumentation in the sequencer. Multiple sequencers or versions can be
 stored in one file. The top-level key `name` specifies which sequencer or
 version to use, and its corresponding settings are loaded into `HW_CONFIG`.
 
-The local file at `~/.config/pyseq/machine_settings.yaml` is a commented copy
+The local file, `machine_settings.yaml` in `CONFIG_DIR`, is a commented copy
 of the sequencer specific (or core) package resource. Only uncommented lines
 are used, they override the package defaults. The file is regenerated, with
 the overrides kept, when the package resource changes (see `config_sync`).
 """
 
-DEFAULT_CONFIG_PATH = Path.home() / ".config/pyseq/default.toml"
+DEFAULT_CONFIG_PATH = CONFIG_DIR / "default.toml"
 DEFAULT_CONFIG_RESOURCE = RESOURCE_PATH.joinpath("resources/default.toml")
 """Path to the default experiment configuration TOML file.
 
 If `PYTEST_VERSION` environment variable is set and the machine name
 contains "test", the default configuration from the package resources is used.
-Otherwise, uncommented values in `~/.config/pyseq/default.toml` override the
+Otherwise, uncommented values in `default.toml` in `CONFIG_DIR` override the
 package defaults.
 """
 
@@ -126,7 +138,7 @@ if _PYTEST:
         MACHINE_SETTINGS_PATH, MACHINE_SETTINGS_RESOURCE, "yaml"
     )
 else:
-    os.makedirs(MACHINE_SETTINGS_PATH.parent / "logs", exist_ok=True)
+    os.makedirs(CONFIG_DIR / "logs", exist_ok=True)
     _machine_sync = config_sync.sync(
         MACHINE_SETTINGS_PATH, MACHINE_SETTINGS_RESOURCE, "yaml", RESOURCE_PACKAGE
     )
@@ -301,7 +313,10 @@ def update_logger(logger_conf: dict, rotating: bool = False):
 
 
 def setup_logging(console_level: Union[str, int, None] = None) -> Path:
-    """Log to the console and the system log, `~/.config/pyseq/logs/pyseq.log`.
+    """Log to the console and the system log.
+
+    The path of the system log is set in default.toml, for example
+    `~/.config/pyseq/logs/pyseq.log`.
 
     Called automatically when this module is imported. Only call it to change how
     much is shown on the console, for example "DEBUG" to show every command and

@@ -1,7 +1,7 @@
 """Keep the local config files in sync with the sequencer package defaults.
 
-The local files, ``~/.config/pyseq/machine_settings.yaml`` and
-``~/.config/pyseq/default.toml``, are commented templates: the whole package
+The local files, ``machine_settings.yaml`` and ``default.toml`` in
+``~/.config/pyseq`` (or ``~/.config/supernova6000``), are commented templates: the whole package
 resource file with every line commented out, except the values the user
 overrides. A plain parse of the local file therefore gives only the overrides,
 which are merged over the package defaults when they are loaded.
@@ -70,7 +70,7 @@ HEADER_PREFIX = "# pyseq-managed"
 HEADER_RE = re.compile(r"^# pyseq-managed package=(\S+) sha256=([0-9a-fA-F]+)")
 HEADER_NOTE = (
     "(uncomment a line to override; regenerated when the package changes; "
-    "backups in ~/.config/pyseq/backups/)"
+    "old versions are saved in backups/ next to this file)"
 )
 HELP_LINE = (
     "# Lines that start with '#' and no space are package defaults. "

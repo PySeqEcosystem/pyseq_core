@@ -2,12 +2,19 @@ import pytest
 import importlib
 import logging
 from shutil import copyfile
-from pyseq_core.base_protocol import read_user_config
+from pyseq_core.base_protocol import (
+    BasePumpCommand,
+    ConfigModelFactory,
+    format_protocol,
+    read_user_config,
+)
+from pyseq_core.base_reagents import BaseReagent
 from pyseq_core.utils import (
     deep_merge,
     setup_experiment_path,
     update_logger,
     DEFAULT_CONFIG,
+    HW_CONFIG,
 )
 import tomlkit
 from copy import deepcopy
@@ -162,3 +169,39 @@ def test_experiments_do_not_change_defaults(tmp_path, monkeypatch):
         assert exp_config["focus"]["tolerance"] == 1.5
         assert exp_config["experiment"]["log_path"] == str(tmp_path / name / "log")
         assert DEFAULT_CONFIG.unwrap() == defaults
+
+
+def test_pump_step_settings(monkeypatch):
+    """A reagent overrides the step, and settings are checked against a `valid_list`."""
+    monkeypatch.setitem(HW_CONFIG["PumpA"], "mode", {"valid_list": ["", "slow", "0"]})
+    reagent = {"port": 1, "flow_rate": 1000, "mode": "slow"}
+    config = {"pump": {"mode": ""}, "reagents": {"water": reagent, "PBS": 2}}
+
+    def steps(*params) -> list[dict]:
+        protocol = {"p": {"steps": [["PUMP", p] for p in params]}}
+        return [s[1] for s in format_protocol("A", protocol, config)["p"]["steps"]]
+
+    step = {"reagent": "water", "volume": 200}
+    own, kept, reagent_wins, step_only = steps(
+        step,
+        300,
+        step | {"flow_rate": 500, "mode": 0},
+        {"reagent": "PBS", "volume": 200, "flow_rate": 500, "mode": 0},
+    )
+    assert (own["flow_rate"], own["mode"]) == (1000, "slow")
+    assert (kept["reagent"], kept["volume"], kept["mode"]) == ("water", 300, "slow")
+    assert (reagent_wins["flow_rate"], reagent_wins["mode"]) == (1000, "slow")
+    assert (step_only["flow_rate"], step_only["mode"]) == (500, "0")
+
+    factory = ConfigModelFactory(config)
+    Reagent = factory.get_model("pump", BaseReagent)
+    assert Reagent(flowcell="A", name="water", **reagent | {"mode": 0}).mode == "0"
+    for bad in (2, "fast", True, 0.0):
+        with pytest.raises(RuntimeError):
+            steps({"reagent": "PBS", "volume": 200, "flow_rate": 500, "mode": bad})
+        with pytest.raises(ValueError):
+            Reagent(flowcell="A", name="water", **reagent | {"mode": bad})
+
+    Command = factory.get_model("pump", BasePumpCommand)
+    command = Command(flowcell="A", volume=200, flow_rate=500, reagent=3)
+    assert command.reagent == 3 and type(command.reagent) is int

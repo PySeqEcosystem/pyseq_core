@@ -1,6 +1,9 @@
 import pytest
 import asyncio
 import logging
+from copy import deepcopy
+from pyseq_core.base_protocol import PumpCommand
+from pyseq_core.base_system import BaseFlowCell
 
 
 async def wait_for_microscope_queue(microscope):
@@ -110,6 +113,53 @@ async def test_pump(BaseTestSequencer, caplog):
             assert False
         except ValueError:
             assert True
+
+
+@pytest.mark.asyncio
+async def test_pump_uses_reagent_settings(BaseTestSequencer, monkeypatch):
+    """An argument overrides the flow cell's reagent, which overrides the default."""
+    seq = BaseTestSequencer
+    for fc, port, pause_time in [("A", 1, 5), ("B", 2, 7)]:
+        reagent = {"flowcell": fc, "name": "water", "port": port}
+        reagent |= {"flow_rate": 1000, "pause_time": pause_time}
+        monkeypatch.setitem(seq.flowcells[fc].reagents, "water", reagent)
+    stored = deepcopy({k: fc.reagents for k, fc in seq.flowcells.items()})
+
+    sent = {}
+
+    def record(self, **kwargs):
+        sent[self.position] = kwargs
+
+    def pump(**kwargs) -> dict:
+        sent.clear()
+        seq.pump(**kwargs)
+        return {fc: (s["flow_rate"], s["pause_time"]) for fc, s in sent.items()}
+
+    with monkeypatch.context() as m:
+        m.setattr(BaseFlowCell, "pump", record)
+        own = {"A": (1000, 5), "B": (1000, 7)}
+        assert pump(volume=200, reagent="water") == own
+        assert sent["A"]["reagent"] == sent["B"]["reagent"] == "water"
+        # A command made for A uses the settings of B on B
+        command = PumpCommand(flowcell="A", volume=200, reagent="water")
+        assert pump(pump_command=command) == own
+        # Port 1 is water on A only, port 2 is water on B only
+        assert pump(volume=200, reagent=1) == {"A": (1000, 5), "B": (0, 1)}
+        assert pump(volume=200, reagent=2) == {"A": (0, 1), "B": (1000, 7)}
+
+        # The argument wins, also if it is the same as the default
+        for pause_time in (3, 1):
+            given = {"volume": 200, "reagent": "water", "pause_time": pause_time}
+            expected = {"A": (1000, pause_time), "B": (1000, pause_time)}
+            assert pump(**given) == expected
+            assert pump(pump_command=PumpCommand(flowcell="A", **given)) == expected
+
+        # No reagent: the default
+        assert pump(volume=200, flow_rate=500) == {"A": (500, 1), "B": (500, 1)}
+
+    assert {k: fc.reagents for k, fc in seq.flowcells.items()} == stored
+    with pytest.raises(KeyError):
+        seq.pump(volume=200, reagent="unknown")
 
 
 @pytest.mark.asyncio

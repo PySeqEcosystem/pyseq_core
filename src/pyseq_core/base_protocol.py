@@ -183,7 +183,7 @@ def recursive_validate(query_dict, valid_dict):
                 recursive_validate(v, valid_dict[k])
             elif "max_val" in valid_dict[k] and "min_val" in valid_dict[k]:
                 validate_min_max(k, v, valid_dict)
-            elif "valid_list" in valid_dict:
+            elif "valid_list" in valid_dict[k]:
                 validate_in(k, v, valid_dict)
 
 
@@ -542,6 +542,7 @@ class BasePumpCommand(BaseModel):
     Reagent is not validated.
     """
 
+    model_config = ConfigDict(coerce_numbers_to_str=True)
     volume: PositiveFloat
     flow_rate: NonNegativeFloat
     reagent: Union[int, str, None] = None
@@ -560,6 +561,11 @@ class BasePumpCommand(BaseModel):
             validate_in(
                 "port", self.reagent, HW_CONFIG.get(f"Valve{self.flowcell}", {})
             )
+        # flow_rate 0 means "use the default", so the base fields are excluded
+        recursive_validate(
+            self.model_dump(exclude=set(BasePumpCommand.model_fields)),
+            HW_CONFIG.get(f"Pump{self.flowcell}", {}),
+        )
         return self
 
 
